@@ -16,7 +16,7 @@ const TODAY = new Date().toISOString().slice(0, 10);
 for (const rel of ["data/people.json", "public/data/people.json"]) {
   const path = join(rootDir, rel);
   const raw = readFileSync(path, "utf-8");
-  const people: any[] = JSON.parse(raw);
+  const people = JSON.parse(raw) as Array<{ photo?: unknown }>;
   let migrated = 0;
   for (const p of people) {
     if (typeof p.photo === "string") {

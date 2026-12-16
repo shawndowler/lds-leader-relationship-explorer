@@ -6,7 +6,7 @@
 // Run: node --experimental-strip-types scripts/audit-photos.ts
 
 import { readFileSync, writeFileSync, readdirSync, statSync } from "fs";
-import { join, dirname, basename, extname } from "path";
+import { join, dirname, basename } from "path";
 import { execFileSync } from "child_process";
 import { fileURLToPath } from "url";
 

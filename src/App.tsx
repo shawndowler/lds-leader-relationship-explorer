@@ -1,7 +1,8 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { useGraph } from "./hooks/useGraph";
 import { getChangeDates, getSnapshot } from "./graph/timeline";
 import { describeEvent } from "./utils/describeEvent";
+import type { EventNote } from "./data/eventNotes";
 import { TimelinePicker } from "./components/TimelinePicker";
 import { MainView } from "./components/MainView";
 import { Detail } from "./components/Detail";
@@ -31,7 +32,7 @@ function useHashParams() {
     window.addEventListener("hashchange", onChange);
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
-  return parseHash(hash);
+  return useMemo(() => parseHash(hash), [hash]);
 }
 
 function navigate(path: string) {
@@ -53,23 +54,26 @@ export default function App() {
 
   const latestDate = dates.length ? dates[dates.length - 1] : null;
   const resolvedDate =
-    parsed.view === "leaders"
-      ? parsed.date ?? latestDate
-      : parsed.view === "visualizer"
-      ? latestDate
-      : latestDate;
+    parsed.view === "leaders" ? parsed.date ?? latestDate : latestDate;
 
   const snapshot = useMemo(
     () => (graph && resolvedDate ? getSnapshot(graph, resolvedDate) : null),
     [graph, resolvedDate]
   );
 
-  const getNoteFor = useMemo(
-    () =>
-      graph && dates.length
-        ? (d: string) => describeEvent(graph, d, dates)
-        : () => ({ title: "", note: "" }),
+  const getNoteFor = useCallback(
+    (d: string): EventNote =>
+      graph && dates.length ? describeEvent(graph, d, dates) : { title: "", note: "" },
     [graph, dates]
+  );
+
+  const handleVisualizerSelect = useCallback(
+    (id: string) => navigate("/visualizer/person/" + id),
+    []
+  );
+  const handleTimelineSelect = useCallback(
+    (d: string) => navigate("/fp/" + d),
+    []
   );
 
   if (loading) {
@@ -90,6 +94,8 @@ export default function App() {
 
   const isVisualizer = parsed.view === "visualizer";
   const isCredits = parsed.view === "credits";
+  const activePersonId =
+    parsed.view === "leaders" || parsed.view === "visualizer" ? parsed.personId : undefined;
 
   return (
     <>
@@ -106,23 +112,12 @@ export default function App() {
             )}
           </h1>
         </div>
-        {isVisualizer ? (
+        {isVisualizer || isCredits ? (
           <div className="viz-topbar-slot">
             <button
               type="button"
               className="viz-close"
-              aria-label="Close visualizer"
-              onClick={() => navigate("/fp/" + resolvedDate)}
-            >
-              ×
-            </button>
-          </div>
-        ) : isCredits ? (
-          <div className="viz-topbar-slot">
-            <button
-              type="button"
-              className="viz-close"
-              aria-label="Close credits"
+              aria-label={isVisualizer ? "Close visualizer" : "Close credits"}
               onClick={() => navigate("/fp/" + resolvedDate)}
             >
               ×
@@ -134,7 +129,8 @@ export default function App() {
               dates={dates}
               currentDate={resolvedDate}
               getNoteFor={getNoteFor}
-              onSelect={(d) => navigate("/fp/" + d)}
+              onSelect={handleTimelineSelect}
+              keyboardEnabled={!activePersonId}
             />
           </div>
         )}
@@ -143,7 +139,7 @@ export default function App() {
       {isVisualizer ? (
         <RelationshipVisualizer
           graph={graph}
-          onSelect={(id) => navigate("/visualizer/person/" + id)}
+          onSelect={handleVisualizerSelect}
         />
       ) : isCredits ? (
         <Credits graph={graph} anchor={parsed.view === "credits" ? parsed.anchor : undefined} />
@@ -155,9 +151,9 @@ export default function App() {
         />
       )}
 
-      {!isCredits && (parsed.view === "leaders" || parsed.view === "visualizer") && parsed.personId && (
+      {!isCredits && activePersonId && (
         <Detail
-          personId={parsed.personId}
+          personId={activePersonId}
           graph={graph}
           snapshot={snapshot}
           onClose={() =>
@@ -170,7 +166,7 @@ export default function App() {
                 : "/fp/" + resolvedDate + "/person/" + id
             )
           }
-          onNavigateToDate={(d) => navigate("/fp/" + d)}
+          onNavigateToDate={handleTimelineSelect}
         />
       )}
 

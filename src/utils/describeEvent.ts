@@ -96,12 +96,33 @@ function earliestQ12Date(graph: Graph, personId: string): string | null {
   return earliest;
 }
 
+const eventNoteCache = new WeakMap<Graph, Map<string, EventNote>>();
+
 export function describeEvent(
   graph: Graph,
   date: string,
   allDates: string[]
 ): EventNote {
   if (EVENT_NOTES[date]) return EVENT_NOTES[date];
+
+  let byDate = eventNoteCache.get(graph);
+  const cached = byDate?.get(date);
+  if (cached) return cached;
+
+  const computed = computeEventNote(graph, date, allDates);
+  if (!byDate) {
+    byDate = new Map();
+    eventNoteCache.set(graph, byDate);
+  }
+  byDate.set(date, computed);
+  return computed;
+}
+
+function computeEventNote(
+  graph: Graph,
+  date: string,
+  allDates: string[]
+): EventNote {
 
   const currSnap = getSnapshot(graph, date);
   const idx = allDates.indexOf(date);
@@ -216,8 +237,8 @@ export function describeEvent(
   // over the other coincident transitions.
   let title: string;
   const newPresident = added
-    .map(e => e.split(":"))
-    .find(([_pid, code]) => code === "church-president");
+    .map((e) => e.split(":"))
+    .find((parts) => parts[1] === "church-president");
   if (presidentDeath) {
     title = `${titledLastName(graph, presidentDeath.pid, presidentDeath.code)} passed away`;
   } else if (newPresident) {

@@ -1,46 +1,30 @@
-import type { Graph, LeadershipPosition, PersonTimelineEvent, PositionCode, Snapshot, TimelineEvent } from "./types.ts";
+import type { Graph, LeadershipPosition, PersonTimelineEvent, PositionCode, Snapshot } from "./types.ts";
 
-export function getTimelineEvents(graph: Graph): TimelineEvent[] {
-  const events: TimelineEvent[] = [];
+const FP_Q12_CODES = new Set<PositionCode>([
+  "church-president",
+  "fp-first-counselor",
+  "fp-second-counselor",
+  "fp-counselor",
+  "q12-president",
+  "q12-member",
+]);
 
-  for (const pos of graph.positions) {
-    events.push({
-      date: pos.ordination_date,
-      type: "called",
-      person_id: pos.person_id,
-      position_code: pos.position_code,
-    });
-    if (pos.release_date && pos.end_reason) {
-      events.push({
-        date: pos.release_date,
-        type: pos.end_reason,
-        person_id: pos.person_id,
-        position_code: pos.position_code,
-      });
-    }
-  }
-
-  return events.sort((a, b) => a.date.localeCompare(b.date));
-}
+const changeDatesCache = new WeakMap<Graph, string[]>();
 
 export function getChangeDates(graph: Graph): string[] {
-  const fpAndQ12Codes = new Set([
-    "church-president",
-    "fp-first-counselor",
-    "fp-second-counselor",
-    "fp-counselor",
-    "q12-president",
-    "q12-member",
-  ]);
+  const cached = changeDatesCache.get(graph);
+  if (cached) return cached;
 
   const dates = new Set<string>();
   for (const pos of graph.positions) {
-    if (!fpAndQ12Codes.has(pos.position_code)) continue;
+    if (!FP_Q12_CODES.has(pos.position_code)) continue;
     dates.add(pos.ordination_date);
     if (pos.release_date) dates.add(pos.release_date);
   }
 
-  return Array.from(dates).sort();
+  const sorted = Array.from(dates).sort();
+  changeDatesCache.set(graph, sorted);
+  return sorted;
 }
 
 export function getSnapshot(graph: Graph, date: string): Snapshot {
@@ -98,15 +82,6 @@ export function getSnapshot(graph: Graph, date: string): Snapshot {
     quorum_of_twelve: q12,
   };
 }
-
-const FP_Q12_CODES = new Set<PositionCode>([
-  "church-president",
-  "fp-first-counselor",
-  "fp-second-counselor",
-  "fp-counselor",
-  "q12-president",
-  "q12-member",
-]);
 
 function calledLabel(code: PositionCode): string {
   switch (code) {
@@ -270,26 +245,4 @@ export function getPersonTimeline(graph: Graph, personId: string): PersonTimelin
     }
     return { ...r, navigate_date: navDate } as PersonTimelineEvent;
   });
-}
-
-export function getLeadersAtDate(
-  graph: Graph,
-  date: string
-): { person_id: string; position: LeadershipPosition }[] {
-  const snapshot = getSnapshot(graph, date);
-  const results: { person_id: string; position: LeadershipPosition }[] = [];
-
-  const allActive = [
-    snapshot.president,
-    snapshot.first_presidency.first_counselor,
-    snapshot.first_presidency.second_counselor,
-    ...snapshot.first_presidency.additional_counselors,
-    ...snapshot.quorum_of_twelve,
-  ].filter((p): p is LeadershipPosition => p !== undefined);
-
-  for (const pos of allActive) {
-    results.push({ person_id: pos.person_id, position: pos });
-  }
-
-  return results;
 }

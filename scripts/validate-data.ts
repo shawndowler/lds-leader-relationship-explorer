@@ -1,18 +1,19 @@
 import { readFileSync, existsSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
+import type { Person, Relationship, LeadershipPosition, Temple } from "../src/graph/types.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const dataDir = join(__dirname, "../data");
 
-function load(file: string) {
-  return JSON.parse(readFileSync(join(dataDir, file), "utf-8"));
+function load<T>(file: string): T {
+  return JSON.parse(readFileSync(join(dataDir, file), "utf-8")) as T;
 }
 
-const people: any[] = load("people.json");
-const relationships: any[] = load("relationships.json");
-const positions: any[] = load("leadership_positions.json");
-const temples: any[] = existsSync(join(dataDir, "temples.json")) ? load("temples.json") : [];
+const people = load<Person[]>("people.json");
+const relationships = load<Relationship[]>("relationships.json");
+const positions = load<LeadershipPosition[]>("leadership_positions.json");
+const temples = existsSync(join(dataDir, "temples.json")) ? load<Temple[]>("temples.json") : [];
 
 let errors = 0;
 let warnings = 0;
@@ -102,14 +103,14 @@ const fpCodes = new Set(["fp-first-counselor", "fp-second-counselor", "fp-counse
 const q12Codes = new Set(["q12-member", "q12-president"]);
 let overlapErrors = 0;
 
-function overlaps(a: any, b: any): boolean {
+function overlaps(a: LeadershipPosition, b: LeadershipPosition): boolean {
   const aEnd = a.release_date ?? "9999-99-99";
   const bEnd = b.release_date ?? "9999-99-99";
   // Strict < so same-day transitions (end date == next start date) are not flagged
   return a.ordination_date < bEnd && b.ordination_date < aEnd;
 }
 
-const byPerson = new Map<string, any[]>();
+const byPerson = new Map<string, LeadershipPosition[]>();
 for (const pos of positions) {
   const arr = byPerson.get(pos.person_id) ?? [];
   arr.push(pos);
@@ -165,7 +166,7 @@ if (sourceErrors === 0) pass("All records have at least one source");
 
 // --- Check 7: Every leader has at least one position ---
 console.log("\n[7] Leaders have positions");
-const leadersWithPositions = new Set(positions.map((p: any) => p.person_id));
+const leadersWithPositions = new Set(positions.map((p) => p.person_id));
 let leaderErrors = 0;
 for (const person of people) {
   if (person.is_leader && !leadersWithPositions.has(person.id)) {

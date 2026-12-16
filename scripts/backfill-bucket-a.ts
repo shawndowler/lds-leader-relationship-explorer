@@ -24,9 +24,11 @@ const NOTE =
   "Image source not recorded in initial commit; subject deceased well before 1929, so the portrait is PD-US-expired. The source URL links to the Wikipedia article where the canonical free copy is typically embedded — verify against Wikimedia Commons before reusing.";
 const LICENSE_URL = "https://commons.wikimedia.org/wiki/Template:PD-US-expired";
 
+import type { Person } from "../src/graph/types.ts";
+
 for (const rel of ["data/people.json", "public/data/people.json"]) {
   const path = join(rootDir, rel);
-  const people: any[] = JSON.parse(readFileSync(path, "utf-8"));
+  const people = JSON.parse(readFileSync(path, "utf-8")) as Person[];
   let updated = 0;
   for (const p of people) {
     if (!p.is_leader) continue;
@@ -35,7 +37,7 @@ for (const rel of ["data/people.json", "public/data/people.json"]) {
     if (!p.birth_date || p.birth_date >= CUTOFF) continue;
 
     // Find first Wikipedia URL in the person's sources
-    const wikiSource = (p.sources ?? []).find((s: any) =>
+    const wikiSource = (p.sources ?? []).find((s) =>
       typeof s?.url === "string" && s.url.includes("wikipedia.org")
     );
 

@@ -188,13 +188,6 @@ export interface PathResult {
   summary_label: string;
 }
 
-export interface TimelineEvent {
-  date: string;
-  type: EndReason | "called";
-  person_id: string;
-  position_code: PositionCode;
-}
-
 export type PersonTimelineEventType =
   | "called"
   | "promoted"

@@ -22,18 +22,21 @@ function fetchBio(personId: string): Promise<Biography | null> {
 }
 
 export function useBiography(personId: string | null): Biography | null {
-  const [bio, setBio] = useState<Biography | null>(() =>
-    personId && cache.has(personId) ? cache.get(personId)! : null
-  );
+  const [loaded, setLoaded] = useState<{ id: string; bio: Biography | null } | null>(null);
 
   useEffect(() => {
-    if (!personId) return;
-    if (cache.has(personId)) {
-      setBio(cache.get(personId)!);
-      return;
-    }
-    fetchBio(personId).then(setBio);
+    if (!personId || cache.has(personId)) return;
+    let cancelled = false;
+    fetchBio(personId).then((bio) => {
+      if (!cancelled) setLoaded({ id: personId, bio });
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [personId]);
 
-  return bio;
+  if (!personId) return null;
+  if (cache.has(personId)) return cache.get(personId)!;
+  if (loaded && loaded.id === personId) return loaded.bio;
+  return null;
 }

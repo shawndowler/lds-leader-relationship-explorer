@@ -1,36 +1,63 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { EventNote } from "../data/eventNotes";
-
-function formatDate(iso: string): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  const months = ["January","February","March","April","May","June","July","August","September","October","November","December"];
-  return `${months[m - 1]} ${d}, ${y}`;
-}
-
-function shortDate(iso: string): string {
-  const [y, m] = iso.split("-").map(Number);
-  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  return `${months[m - 1]} ${y}`;
-}
+import { formatDate, shortDate } from "../utils/format";
 
 interface TimelinePickerProps {
   dates: string[];
   currentDate: string;
   getNoteFor: (date: string) => EventNote;
   onSelect: (date: string) => void;
+  keyboardEnabled?: boolean;
 }
 
-export function TimelinePicker({ dates, currentDate, getNoteFor, onSelect }: TimelinePickerProps) {
+export function TimelinePicker({
+  dates,
+  currentDate,
+  getNoteFor,
+  onSelect,
+  keyboardEnabled = true,
+}: TimelinePickerProps) {
   const [open, setOpen] = useState(false);
 
   const index = dates.indexOf(currentDate);
   const note = getNoteFor(currentDate);
-  const atStart = index === 0;
-  const atEnd = index === dates.length - 1;
+  const atStart = index <= 0;
+  const atEnd = index >= dates.length - 1;
 
-  const first = new Date(dates[0]).getTime();
-  const last = new Date(dates[dates.length - 1]).getTime();
-  const span = Math.max(1, last - first);
+  // Step through history with Left/Right arrows, and close expanded timeline with Escape.
+  useEffect(() => {
+    if (!keyboardEnabled) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      if (e.key === "Escape" && open) {
+        setOpen(false);
+      } else if (e.key === "ArrowLeft" && !atStart) {
+        e.preventDefault();
+        onSelect(dates[index - 1]);
+      } else if (e.key === "ArrowRight" && !atEnd) {
+        e.preventDefault();
+        onSelect(dates[index + 1]);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [keyboardEnabled, open, atStart, atEnd, dates, index, onSelect]);
+
+  const timelineItems = useMemo(() => {
+    if (!open || dates.length === 0) return [];
+    const first = new Date(dates[0]).getTime();
+    const last = new Date(dates[dates.length - 1]).getTime();
+    const span = Math.max(1, last - first);
+    return dates.map((date) => {
+      const pct = ((new Date(date).getTime() - first) / span) * 100;
+      const evNote = getNoteFor(date);
+      const align = pct < 12 ? "left" : pct > 88 ? "right" : "center";
+      return { date, pct, evNote, align };
+    });
+  }, [open, dates, getNoteFor]);
 
   return (
     <div>
@@ -39,6 +66,7 @@ export function TimelinePicker({ dates, currentDate, getNoteFor, onSelect }: Tim
           className="nav"
           aria-label="Previous event"
           aria-hidden={atStart ? "true" : undefined}
+          tabIndex={atStart ? -1 : undefined}
           onClick={() => !atStart && onSelect(dates[index - 1])}
           type="button"
         >
@@ -49,7 +77,7 @@ export function TimelinePicker({ dates, currentDate, getNoteFor, onSelect }: Tim
 
         <button
           className={`date-button ${open ? "open" : ""}`}
-          onClick={() => setOpen(o => !o)}
+          onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
           type="button"
         >
@@ -66,6 +94,7 @@ export function TimelinePicker({ dates, currentDate, getNoteFor, onSelect }: Tim
           className="nav"
           aria-label="Next event"
           aria-hidden={atEnd ? "true" : undefined}
+          tabIndex={atEnd ? -1 : undefined}
           onClick={() => !atEnd && onSelect(dates[index + 1])}
           type="button"
         >
@@ -79,32 +108,28 @@ export function TimelinePicker({ dates, currentDate, getNoteFor, onSelect }: Tim
         <div className="timeline" role="region" aria-label="Timeline of changes">
           <div className="tl-meta">
             <span className="lbl">Changes to the First Presidency &amp; Quorum of the Twelve</span>
-            <span className="count">{dates.length} events · {dates[0].split("-")[0]}–{dates[dates.length-1].split("-")[0]}</span>
+            <span className="count">{dates.length} events · {dates[0].split("-")[0]}–{dates[dates.length - 1].split("-")[0]}</span>
           </div>
 
           <div className="tl-rule">
-            {dates.flatMap((date) => {
-              const pct = ((new Date(date).getTime() - first) / span) * 100;
-              const evNote = getNoteFor(date);
-              return [
-                <button
-                  key={`dot-${date}`}
-                  className={`tl-dot ${date === currentDate ? "current" : ""} ${evNote.hypothetical ? "hypothetical" : ""}`}
-                  style={{ left: `${pct}%` }}
-                  onClick={() => { onSelect(date); setOpen(false); }}
-                  aria-label={`${formatDate(date)}: ${evNote.title}`}
-                  type="button"
-                />,
-                <div
-                  key={`tip-${date}`}
-                  className="tl-tooltip"
-                  style={{ left: `${pct}%` }}
-                >
-                  <span className="d">{formatDate(date)}</span>
-                  {evNote.title}
-                </div>,
-              ];
-            })}
+            {timelineItems.flatMap(({ date, pct, evNote, align }) => [
+              <button
+                key={`dot-${date}`}
+                className={`tl-dot ${date === currentDate ? "current" : ""} ${evNote.hypothetical ? "hypothetical" : ""}`}
+                style={{ left: `${pct}%` }}
+                onClick={() => { onSelect(date); setOpen(false); }}
+                aria-label={`${formatDate(date)}: ${evNote.title}`}
+                type="button"
+              />,
+              <div
+                key={`tip-${date}`}
+                className={`tl-tooltip tl-tooltip--${align}`}
+                style={{ left: `${pct}%` }}
+              >
+                <span className="d">{formatDate(date)}</span>
+                {evNote.title}
+              </div>,
+            ])}
           </div>
 
           <div className="tl-axis">

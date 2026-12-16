@@ -28,11 +28,9 @@
 import { readFileSync, writeFileSync, readdirSync, existsSync } from "fs";
 import { resolve, dirname, join } from "path";
 import { fileURLToPath } from "url";
-import { buildGraph } from "../src/graph/builder.ts";
 import type {
   Person,
   Relationship,
-  LeadershipPosition,
 } from "../src/graph/types.ts";
 import type { Frontier } from "./build-singleton-frontier.ts";
 
@@ -55,8 +53,6 @@ function loadJson<T>(rel: string): T {
 
 const people = loadJson<Person[]>("data/people.json");
 const relationships = loadJson<Relationship[]>("data/relationships.json");
-const positions = loadJson<LeadershipPosition[]>("data/leadership_positions.json");
-const graph = buildGraph(people, relationships, positions, []);
 
 // ─── JSJ plural-wives exclusion set ───────────────────────────────────────────
 

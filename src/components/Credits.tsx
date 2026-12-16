@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import type { Graph, PhotoCredit, PhotoLicense } from "../graph/types.ts";
+import { resolvePhotoSrc } from "../utils/format";
 
 interface CreditsProps {
   graph: Graph;
@@ -54,10 +55,6 @@ const LICENSE_DESCRIPTION: Record<PhotoLicense, string> = {
     "Confirmed not redistributable. These entries indicate images that should be removed; they may not have an actual file in this build.",
 };
 
-function resolveSrc(src: string): string {
-  return src.startsWith("/") ? import.meta.env.BASE_URL + src.slice(1) : src;
-}
-
 export function Credits({ graph, anchor }: CreditsProps) {
   useEffect(() => {
     if (!anchor) return;
@@ -66,29 +63,31 @@ export function Credits({ graph, anchor }: CreditsProps) {
       if (el) el.scrollIntoView({ behavior: "auto", block: "start" });
     };
     requestAnimationFrame(tryScroll);
-    // Retry after thumbnails likely loaded so the anchor row hasn't drifted.
     const t = setTimeout(tryScroll, 300);
     return () => clearTimeout(t);
   }, [anchor]);
 
-  const rows: Row[] = [];
-  for (const p of graph.people.values()) {
-    if (!p.photo) continue;
-    rows.push({
-      personId: p.id,
-      displayName: p.display_name,
-      birthDate: p.birth_date,
-      photo: p.photo,
-    });
-  }
-  rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  const grouped = useMemo(() => {
+    const rows: Row[] = [];
+    for (const p of graph.people.values()) {
+      if (!p.photo) continue;
+      rows.push({
+        personId: p.id,
+        displayName: p.display_name,
+        birthDate: p.birth_date,
+        photo: p.photo,
+      });
+    }
+    rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
 
-  const grouped = new Map<PhotoLicense, Row[]>();
-  for (const r of rows) {
-    const arr = grouped.get(r.photo.license) ?? [];
-    arr.push(r);
-    grouped.set(r.photo.license, arr);
-  }
+    const map = new Map<PhotoLicense, Row[]>();
+    for (const r of rows) {
+      const arr = map.get(r.photo.license);
+      if (arr) arr.push(r);
+      else map.set(r.photo.license, [r]);
+    }
+    return map;
+  }, [graph]);
 
   return (
     <main className="credits-page">
@@ -127,9 +126,10 @@ export function Credits({ graph, anchor }: CreditsProps) {
                 >
                   <div className="credits-thumb">
                     <img
-                      src={resolveSrc(r.photo.src)}
+                      src={resolvePhotoSrc(r.photo.src)}
                       alt={r.displayName}
                       loading="lazy"
+                      decoding="async"
                     />
                   </div>
                   <div className="credits-meta">

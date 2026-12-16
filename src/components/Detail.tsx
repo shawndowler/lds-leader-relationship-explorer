@@ -1,29 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Graph, Snapshot } from "../graph/types";
 import { getAllPaths } from "../graph/traversal";
-import { deriveLabel, formatPath } from "../graph/labeler";
+import { formatPath } from "../graph/labeler";
 import { getPersonTimeline } from "../graph/timeline";
+import { formatDate, formatFlexDate, shortDate } from "../utils/format";
 import { Card } from "./Card";
 import { Portrait } from "./Portrait";
 import { useBiography } from "../hooks/useBiography";
 
-function formatDate(iso: string): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  const months = ["January","February","March","April","May","June","July","August","September","October","November","December"];
-  return `${months[m - 1]} ${d}, ${y}`;
-}
-
-function formatFlexDate(s: string | null | undefined): string | null {
-  if (!s) return null;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return formatDate(s);
-  return s;
-}
-
-function shortDate(iso: string): string {
-  const [y, m] = iso.split("-").map(Number);
-  const months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  return `${months[m - 1]} ${y}`;
-}
+const POSITION_RANK: Record<string, number> = {
+  "church-president": 6,
+  "fp-first-counselor": 5,
+  "fp-second-counselor": 4,
+  "fp-counselor": 3,
+  "q12-president": 2,
+  "q12-member": 1,
+};
 
 function positionLabel(code: string): string {
   if (code === "church-president") return "President of the Church";
@@ -47,10 +39,9 @@ interface DetailProps {
 export function Detail({ personId, graph, snapshot, onClose, onSwitch, onNavigateToDate }: DetailProps) {
   const person = graph.people.get(personId);
   const bio = useBiography(personId);
-  const [timelineOpen, setTimelineOpen] = useState(false);
-
-  // Close the timeline whenever the user switches to a different person.
-  useEffect(() => { setTimelineOpen(false); }, [personId]);
+  // Store the personId whose timeline is expanded so switching people closes it without an effect.
+  const [openTimelineForId, setOpenTimelineForId] = useState<string | null>(null);
+  const timelineOpen = openTimelineForId === personId;
 
   const personEvents = useMemo(() => getPersonTimeline(graph, personId), [graph, personId]);
   const personTemples = useMemo(
@@ -61,27 +52,26 @@ export function Detail({ personId, graph, snapshot, onClose, onSwitch, onNavigat
     [graph, personId]
   );
 
-  const allActive = [
-    snapshot.president,
-    snapshot.first_presidency.first_counselor,
-    snapshot.first_presidency.second_counselor,
-    ...snapshot.first_presidency.additional_counselors,
-    ...snapshot.quorum_of_twelve,
-  ].filter(Boolean);
+  const allActive = useMemo(
+    () =>
+      [
+        snapshot.president,
+        snapshot.first_presidency.first_counselor,
+        snapshot.first_presidency.second_counselor,
+        ...snapshot.first_presidency.additional_counselors,
+        ...snapshot.quorum_of_twelve,
+      ].filter((p): p is NonNullable<typeof p> => Boolean(p)),
+    [snapshot]
+  );
 
-  const myPosition = allActive.find(p => p?.person_id === personId);
+  const myPosition = useMemo(
+    () => allActive.find((p) => p.person_id === personId),
+    [allActive, personId]
+  );
 
   // For deceased/historical leaders the snapshot has no current position. Fall
   // back to their highest-ranking historical position so the pill still shows
   // and can toggle the per-person timeline.
-  const POSITION_RANK: Record<string, number> = {
-    "church-president": 6,
-    "fp-first-counselor": 5,
-    "fp-second-counselor": 4,
-    "fp-counselor": 3,
-    "q12-president": 2,
-    "q12-member": 1,
-  };
   const historicalBest = useMemo(() => {
     if (myPosition) return null;
     let best: { position_code: string; ordination_date: string } | null = null;
@@ -104,29 +94,36 @@ export function Detail({ personId, graph, snapshot, onClose, onSwitch, onNavigat
   const mainRole = displayedRoleCode ? positionLabel(displayedRoleCode) : null;
   const pillDateLabel = myPosition ? formatDate(snapshot.date) : "Historical";
 
-  const currentLeaderIds = new Set(
-    allActive.filter(Boolean).map(p => p!.person_id)
+  const currentLeaderIds = useMemo(
+    () => new Set(allActive.map((p) => p.person_id)),
+    [allActive]
   );
 
   const familyPaths = useMemo(() => {
     const allPaths = getAllPaths(graph, personId, { maxDepth: 20, leadersOnly: true });
-    const result: { personId: string; label: string; pathText: string }[] = [];
+    const result: { personId: string; label: string; pathText: string; pathLength: number }[] = [];
     for (const [targetId, pathResult] of allPaths) {
       if (targetId === personId) continue;
-      const label = deriveLabel(pathResult.hops, graph);
-      const pathText = formatPath(pathResult.hops, graph);
-      result.push({ personId: targetId, label, pathText });
+      result.push({
+        personId: targetId,
+        label: pathResult.summary_label,
+        pathText: formatPath(pathResult.hops, graph),
+        pathLength: pathResult.path_length,
+      });
     }
-    result.sort((a, b) => {
-      const aLen = allPaths.get(a.personId)?.path_length ?? 99;
-      const bLen = allPaths.get(b.personId)?.path_length ?? 99;
-      return aLen - bLen || a.label.localeCompare(b.label);
-    });
+    result.sort((a, b) => a.pathLength - b.pathLength || a.label.localeCompare(b.label));
     return result;
   }, [personId, graph]);
 
-  const currentRelated = familyPaths.filter(r => currentLeaderIds.has(r.personId));
-  const historicalRelated = familyPaths.filter(r => !currentLeaderIds.has(r.personId) && graph.people.get(r.personId)?.is_leader);
+  const { currentRelated, historicalRelated } = useMemo(() => {
+    const current: typeof familyPaths = [];
+    const historical: typeof familyPaths = [];
+    for (const r of familyPaths) {
+      if (currentLeaderIds.has(r.personId)) current.push(r);
+      else if (graph.people.get(r.personId)?.is_leader) historical.push(r);
+    }
+    return { currentRelated: current, historicalRelated: historical };
+  }, [familyPaths, currentLeaderIds, graph]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
@@ -163,12 +160,10 @@ export function Detail({ personId, graph, snapshot, onClose, onSwitch, onNavigat
       </button>
 
       <div className="detail">
-
         {/* ── Hero: portrait left, bio info right ── */}
         <div className="hero-split" key={personId}>
-
           <div className="hero-portrait">
-            <Portrait name={person?.display_name} photo={person?.photo} />
+            <Portrait name={person?.display_name} photo={person?.photo} eager />
             {person?.photo && (
               <div className="hero-portrait-caption">
                 <a href={`#/credits#${personId}`}>
@@ -196,7 +191,7 @@ export function Detail({ personId, graph, snapshot, onClose, onSwitch, onNavigat
                 className={`pill pill-toggle ${timelineOpen ? "open" : ""}`}
                 aria-expanded={timelineOpen}
                 aria-controls="person-timeline"
-                onClick={() => setTimelineOpen((o) => !o)}
+                onClick={() => setOpenTimelineForId((prev) => (prev === personId ? null : personId))}
               >
                 <b>{mainRole}</b>
                 {mainGroup && <><span style={{ opacity: 0.55 }}>·</span>{mainGroup}</>}
@@ -233,6 +228,7 @@ export function Detail({ personId, graph, snapshot, onClose, onSwitch, onNavigat
                       const pct = personEvents.length === 1
                         ? 50
                         : ((new Date(ev.date).getTime() - first) / span) * 100;
+                      const align = pct < 15 ? "left" : pct > 85 ? "right" : "center";
                       return [
                         <button
                           key={`dot-${ev.date}-${ev.type}`}
@@ -244,7 +240,7 @@ export function Detail({ personId, graph, snapshot, onClose, onSwitch, onNavigat
                         />,
                         <div
                           key={`tip-${ev.date}-${ev.type}`}
-                          className="tl-tooltip"
+                          className={`tl-tooltip tl-tooltip--${align}`}
                           style={{ left: `${pct}%` }}
                         >
                           <span className="d">{formatDate(ev.date)}</span>
@@ -372,7 +368,7 @@ export function Detail({ personId, graph, snapshot, onClose, onSwitch, onNavigat
               {currentRelated.length} {currentRelated.length === 1 ? "connection" : "connections"} · hover to see the path
             </div>
             <div className="relation-grid">
-              {currentRelated.map(r => {
+              {currentRelated.map((r) => {
                 const rel = graph.people.get(r.personId);
                 return (
                   <Card
@@ -397,7 +393,7 @@ export function Detail({ personId, graph, snapshot, onClose, onSwitch, onNavigat
               {historicalRelated.length} {historicalRelated.length === 1 ? "connection" : "connections"} · hover to see the path
             </div>
             <div className="relation-grid">
-              {historicalRelated.map(r => {
+              {historicalRelated.map((r) => {
                 const rel = graph.people.get(r.personId);
                 return (
                   <Card

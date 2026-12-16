@@ -1,5 +1,4 @@
 import type { Graph, PositionCode } from "../graph/types";
-import { getAllPaths } from "../graph/traversal";
 
 const FP_Q12_CODES: ReadonlySet<PositionCode> = new Set<PositionCode>([
   "church-president",
@@ -40,7 +39,12 @@ export interface LeaderEntry {
   seniorityTiebreak: number;
 }
 
+const leadersCache = new WeakMap<Graph, LeaderEntry[]>();
+
 export function collectLeaders(graph: Graph): LeaderEntry[] {
+  const cached = leadersCache.get(graph);
+  if (cached) return cached;
+
   const byPerson = new Map<
     string,
     {
@@ -90,6 +94,7 @@ export function collectLeaders(graph: Graph): LeaderEntry[] {
       a.seniorityTiebreak - b.seniorityTiebreak
   );
 
+  leadersCache.set(graph, entries);
   return entries;
 }
 
@@ -121,30 +126,117 @@ export function computeAngles(
 
 export type ThicknessTier = 1 | 2 | 3 | 4 | 5;
 
-export function pairKey(a: string, b: string): string {
-  return a < b ? a + "|" + b : b + "|" + a;
+export interface LeaderEdge {
+  a: string;
+  b: string;
+  hops: number;
+  tier: ThicknessTier;
 }
 
-/** Returns raw shortest-path hop counts for every connected leader pair.
- *  Key = sorted "id1|id2", value = path_length (1–30).
- *  Tier bucketing is left to the consumer so it can be combined with
- *  slider filtering without a second pass. */
-export function computeHopCounts(
+export interface LeaderGraphData {
+  /** All undirected leader-to-leader edges (≤30 hops), sorted thinnest-first. */
+  edges: LeaderEdge[];
+  /** Edges grouped by thickness tier (5 → 1) for batched Canvas drawing. */
+  byTier: Record<ThicknessTier, LeaderEdge[]>;
+  /** Adjacency list per leader ID for O(1) hover lookups. */
+  adjacency: Map<string, LeaderEdge[]>;
+}
+
+const MAX_HOPS = 30;
+const leaderGraphCache = new WeakMap<Graph, LeaderGraphData>();
+
+function tierForHops(hops: number): ThicknessTier {
+  if (hops <= 1) return 1;
+  if (hops === 2) return 2;
+  if (hops === 3) return 3;
+  if (hops === 4) return 4;
+  return 5;
+}
+
+/**
+ * Lightweight all-pairs shortest-path hop counts between leaders.
+ * Uses a depth-only BFS (no Hop object or label allocations) and caches
+ * the result per Graph instance so reopening the visualizer is instant.
+ */
+export function computeLeaderGraph(
   graph: Graph,
   leaderIds: string[]
-): Map<string, number> {
-  const leaderSet = new Set(leaderIds);
-  const out = new Map<string, number>();
+): LeaderGraphData {
+  const cached = leaderGraphCache.get(graph);
+  if (cached) return cached;
 
-  for (const id of leaderIds) {
-    const paths = getAllPaths(graph, id, { leadersOnly: true, maxDepth: 30 });
-    for (const [otherId, result] of paths) {
-      if (!leaderSet.has(otherId)) continue;
-      const key = pairKey(id, otherId);
-      if (out.has(key)) continue;
-      out.set(key, result.path_length);
+  const leaderIndex = new Map<string, number>();
+  for (let i = 0; i < leaderIds.length; i++) {
+    leaderIndex.set(leaderIds[i], i);
+  }
+
+  const edges: LeaderEdge[] = [];
+  const adjacency = new Map<string, LeaderEdge[]>();
+  for (const id of leaderIds) adjacency.set(id, []);
+
+  for (let i = 0; i < leaderIds.length; i++) {
+    const startId = leaderIds[i];
+    if (!graph.nodes.has(startId)) continue;
+
+    const queueIds: string[] = [startId];
+    const queueDepths: number[] = [0];
+    const visited = new Set<string>([startId]);
+    let head = 0;
+
+    while (head < queueIds.length) {
+      const id = queueIds[head];
+      const depth = queueDepths[head];
+      head++;
+
+      if (depth >= MAX_HOPS) continue;
+
+      const node = graph.nodes.get(id);
+      if (!node) continue;
+
+      const nextDepth = depth + 1;
+      for (const edge of node.edges) {
+        const nextId = edge.to_id;
+        if (visited.has(nextId)) continue;
+        visited.add(nextId);
+
+        const j = leaderIndex.get(nextId);
+        // Only record each undirected pair once (i < j).
+        if (j !== undefined && j > i) {
+          const leaderEdge: LeaderEdge = {
+            a: startId,
+            b: nextId,
+            hops: nextDepth,
+            tier: tierForHops(nextDepth),
+          };
+          edges.push(leaderEdge);
+          adjacency.get(startId)!.push(leaderEdge);
+          adjacency.get(nextId)!.push(leaderEdge);
+        }
+
+        queueIds.push(nextId);
+        queueDepths.push(nextDepth);
+      }
     }
   }
 
-  return out;
+  // Sort thinnest (tier 5) first so closer relationships draw on top.
+  edges.sort((x, y) => y.tier - x.tier || y.hops - x.hops);
+
+  const byTier: Record<ThicknessTier, LeaderEdge[]> = {
+    1: [],
+    2: [],
+    3: [],
+    4: [],
+    5: [],
+  };
+  for (const e of edges) {
+    byTier[e.tier].push(e);
+  }
+  for (const list of adjacency.values()) {
+    list.sort((x, y) => y.tier - x.tier || y.hops - x.hops);
+  }
+
+  const data: LeaderGraphData = { edges, byTier, adjacency };
+  leaderGraphCache.set(graph, data);
+  return data;
 }
